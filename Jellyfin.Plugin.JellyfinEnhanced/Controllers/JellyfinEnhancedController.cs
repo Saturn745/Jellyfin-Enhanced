@@ -267,9 +267,33 @@ namespace Jellyfin.Plugin.JellyfinEnhanced.Controllers
 
 
         [HttpGet("jellyseerr/search")]
-        public Task<IActionResult> JellyseerrSearch([FromQuery] string query)
+        public async Task<IActionResult> JellyseerrSearch([FromQuery] string query)
         {
-            return ProxyJellyseerrRequest($"/api/v1/search?query={Uri.EscapeDataString(query)}", HttpMethod.Get);
+            var result = await ProxyJellyseerrRequest($"/api/v1/search?query={Uri.EscapeDataString(query)}", HttpMethod.Get);
+            if (result is not ContentResult { ContentType: "application/json" } contentResult)
+                return result;
+            try
+            {
+                if (contentResult.Content != null)
+                {
+                    using var doc = JsonDocument.Parse(contentResult.Content);
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("results", out var results))
+                    {
+                        var filteredResults = results.EnumerateArray()
+                            .Where(r => r.TryGetProperty("mediaType", out var mt) && mt.GetString() != "person")
+                            .ToArray();
+                        var filteredJson = JsonSerializer.Serialize(filteredResults);
+                        return Content(filteredJson, "application/json");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Error($"Failed to filter Jellyseerr search results: {ex.Message}");
+                return result;
+            }
+            return result;
         }
 
         [HttpGet("jellyseerr/sonarr")]
